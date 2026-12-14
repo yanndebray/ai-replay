@@ -1,6 +1,6 @@
 """
 Discover recent sessions across all supported agents (Claude Code, Codex,
-Cursor, Pi, GitHub Copilot CLI, VS Code Copilot Chat).
+Cursor, Pi, GitHub Copilot CLI, VS Code Copilot Chat, Skope).
 """
 
 from __future__ import annotations
@@ -159,6 +159,14 @@ def _read_summary(path: Path, max_lines: int = 30) -> str:
                         return msg[:60]
                 continue
 
+            # Skope: {"id", "ts", "kind": {"type": "user_intent", "text": "..."}}
+            if isinstance(obj.get("kind"), dict):
+                if obj["kind"].get("type") == "user_intent":
+                    text = (obj["kind"].get("text") or "").strip()
+                    if text:
+                        return text[:60]
+                continue
+
             # GitHub Copilot CLI: {"type": "user.message", "data": {"content": "..."}}
             if obj.get("type") == "user.message":
                 data = obj.get("data") or {}
@@ -189,6 +197,32 @@ def _read_summary(path: Path, max_lines: int = 30) -> str:
     except Exception:
         pass
     return "(no summary)"
+
+
+def _skope_session_dirs(home: Path | None = None) -> list[Path]:
+    """Return the ``.skope/sessions`` directories to scan.
+
+    Skope keeps sessions per workspace (``<workspace>/.skope/sessions/<id>/
+    journal.jsonl``) rather than in a global store, so we look in the current
+    directory and its parents, plus any workspaces listed in the
+    ``SKOPE_WORKSPACES`` environment variable (``os.pathsep``-separated). The
+    cwd is skipped when *home* is overridden, so tests cannot leak into it.
+    """
+    roots: list[Path] = []
+    if home is None:
+        cwd = Path.cwd()
+        roots.extend([cwd, *cwd.parents])
+    for entry in os.environ.get("SKOPE_WORKSPACES", "").split(os.pathsep):
+        if entry.strip():
+            roots.append(Path(entry.strip()).expanduser())
+    seen: set[Path] = set()
+    dirs: list[Path] = []
+    for root in roots:
+        d = root / ".skope" / "sessions"
+        if d not in seen and d.is_dir():
+            seen.add(d)
+            dirs.append(d)
+    return dirs
 
 
 def _project_display(dir_name: str) -> str:
@@ -376,6 +410,26 @@ def discover_sessions(limit: int = 20, home: Path | None = None) -> list[Session
                     mtime=stat.st_mtime,
                     size_bytes=stat.st_size,
                 ))
+
+    # ------------------------------------------------------------------
+    # Skope: <workspace>/.skope/sessions/<id>/journal.jsonl
+    # (cwd and parents, plus workspaces in the SKOPE_WORKSPACES env var)
+    # ------------------------------------------------------------------
+    for sessions_dir in _skope_session_dirs(home):
+        for session_path in sessions_dir.iterdir():
+            journal = session_path / "journal.jsonl"
+            if not journal.is_file():
+                continue
+            stat = journal.stat()
+            if stat.st_size == 0:
+                continue
+            results.append(SessionInfo(
+                path=journal,
+                agent="Skope",
+                project=sessions_dir.parent.parent.name,
+                mtime=stat.st_mtime,
+                size_bytes=stat.st_size,
+            ))
 
     # Sort by most recent first, cap at limit
     results.sort(key=lambda s: s.mtime, reverse=True)

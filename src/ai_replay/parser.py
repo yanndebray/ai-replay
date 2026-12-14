@@ -150,7 +150,8 @@ def _detect_format_from_text(text: str) -> str:
     Detect transcript format by peeking at the first parseable JSON line.
 
     Returns one of: ``"claude"``, ``"cursor"``, ``"codex"``, ``"opencode"``,
-    ``"pi"``, ``"copilot"``, ``"copilot-chat"``, ``"replay"``, or ``"unknown"``.
+    ``"pi"``, ``"copilot"``, ``"copilot-chat"``, ``"skope"``, ``"replay"``, or
+    ``"unknown"``.
     """
     # OpenCode export is a single (often pretty-printed) JSON object, so it must
     # be detected from the whole text before the line-by-line JSONL scan.
@@ -198,6 +199,14 @@ def _detect_format_from_text(text: str) -> str:
         if obj.get("type") == "message" and isinstance(obj.get("message"), dict):
             if obj["message"].get("role") in ("user", "assistant", "toolResult"):
                 return "pi"
+        # Skope: ``{"id", "ts", "kind": {"type": ...}}`` journal events. ``kind``
+        # is a dict here, unlike the integer ``kind`` of VS Code Copilot Chat.
+        if (
+            isinstance(obj.get("kind"), dict)
+            and "ts" in obj
+            and obj["kind"].get("type") in _SKOPE_EVENT_TYPES
+        ):
+            return "skope"
         if obj.get("type") in ("user", "assistant"):
             return "claude"
         if obj.get("role") in ("user", "assistant"):
@@ -209,7 +218,8 @@ def detect_format(file_path: Path | str) -> str:
     """Detect the session format of a JSONL file.
 
     Returns one of: ``"claude"``, ``"cursor"``, ``"codex"``, ``"opencode"``,
-    ``"pi"``, ``"copilot"``, ``"copilot-chat"``, ``"replay"``, or ``"unknown"``.
+    ``"pi"``, ``"copilot"``, ``"copilot-chat"``, ``"skope"``, ``"replay"``, or
+    ``"unknown"``.
     """
     text = Path(file_path).read_text(encoding="utf-8")
     return _detect_format_from_text(text)
@@ -1150,6 +1160,176 @@ def _parse_pi_format(entries: list[dict]) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Skope parser
+# ---------------------------------------------------------------------------
+
+# ``kind.type`` values written to ``.skope/sessions/<id>/journal.jsonl``. Used
+# for format detection; a journal may start with any of them.
+_SKOPE_EVENT_TYPES = {
+    "user_intent",
+    "agent_text",
+    "agent_turn",
+    "glob",
+    "file_read",
+    "cell_started",
+    "cell_exec",
+    "kernel_restarted",
+}
+
+
+def _skope_cell_result(envelope: Any) -> tuple[str, bool]:
+    """Flatten a skope ``cell_exec`` envelope into ``(text, is_error)``."""
+    if not isinstance(envelope, dict):
+        return ("" if envelope is None else str(envelope)), False
+    parts = [str(envelope[k]) for k in ("stdout", "stderr") if envelope.get(k)]
+    error = envelope.get("error")
+    if error:
+        parts.append(error if isinstance(error, str) else json.dumps(error))
+    status = envelope.get("status")
+    is_error = bool(error) or (status is not None and status != "ok")
+    return "\n".join(p.rstrip("\n") for p in parts).strip(), is_error
+
+
+def _parse_skope_format(events: list[dict]) -> list[dict[str, Any]]:
+    """Parse a skope ``journal.jsonl`` into turn dicts.
+
+    Each line is ``{"id", "ts", "kind": {"type": ..., ...}}``. A
+    ``user_intent`` starts a turn; ``agent_text`` becomes a text block.
+    ``file_read`` / ``glob`` become ``Read`` / ``Glob`` tool calls (the journal
+    records counts, not content, so the result is a one-line summary). A
+    ``cell_started`` / ``cell_exec`` pair sharing a ``cell_id`` becomes one
+    ``Bash`` tool call whose command is the Python source, with the envelope's
+    stdout/stderr as the result. ``kernel_restarted`` is surfaced as a system
+    event; ``agent_turn`` (token/latency metadata) is ignored.
+    """
+    turns: list[dict[str, Any]] = []
+    current_user_text = ""
+    current_timestamp = ""
+    current_blocks: list[dict[str, Any]] = []
+    current_events: list[str] = []
+    pending_cells: dict[str, dict[str, Any]] = {}
+    carry_events: list[str] = []  # system events seen before the first intent
+    in_turn = False
+
+    def _finalize() -> None:
+        nonlocal current_user_text, current_timestamp, current_blocks
+        nonlocal current_events, pending_cells, in_turn
+        if in_turn and (current_user_text or current_blocks or current_events):
+            turns.append(
+                _make_turn(
+                    len(turns) + 1,
+                    current_user_text,
+                    current_blocks,
+                    current_timestamp,
+                    system_events=current_events,
+                )
+            )
+        current_user_text = ""
+        current_timestamp = ""
+        current_blocks = []
+        current_events = []
+        pending_cells = {}
+        in_turn = False
+
+    def _open(ts: str) -> None:
+        nonlocal in_turn, current_timestamp, current_events, carry_events
+        if not in_turn:
+            in_turn = True
+            current_timestamp = ts
+            current_events = carry_events
+            carry_events = []
+
+    for entry in events:
+        kind = entry.get("kind")
+        if not isinstance(kind, dict):
+            continue
+        ktype = kind.get("type")
+        ts = entry.get("ts") or ""
+
+        if ktype == "user_intent":
+            _finalize()
+            _open(ts)
+            current_user_text = _clean_system_tags(kind.get("text") or "")
+
+        elif ktype == "kernel_restarted":
+            reason = kind.get("reason") or "restarted"
+            msg = f"Kernel restarted ({reason})"
+            if in_turn:
+                current_events.append(msg)
+            else:
+                carry_events.append(msg)
+
+        elif ktype == "agent_text":
+            text = (kind.get("text") or "").strip()
+            if text:
+                _open(ts)
+                current_blocks.append(_make_block("text", text=text, timestamp=ts))
+
+        elif ktype == "file_read":
+            _open(ts)
+            returned, total = kind.get("returned_lines"), kind.get("total_lines")
+            tc = _make_tool_call(
+                entry.get("id") or "",
+                "Read",
+                {"file_path": kind.get("path") or ""},
+                result=f"Read {returned} of {total} lines",
+                result_timestamp=ts,
+            )
+            current_blocks.append(_make_block("tool_use", tool_call=tc, timestamp=ts))
+
+        elif ktype == "glob":
+            _open(ts)
+            tc = _make_tool_call(
+                entry.get("id") or "",
+                "Glob",
+                {"pattern": kind.get("pattern") or ""},
+                result=f"{kind.get('matches', 0)} matches",
+                result_timestamp=ts,
+            )
+            current_blocks.append(_make_block("tool_use", tool_call=tc, timestamp=ts))
+
+        elif ktype == "cell_started":
+            _open(ts)
+            cell_id = kind.get("cell_id") or entry.get("id") or ""
+            tc = _make_tool_call(
+                cell_id,
+                "Bash",
+                {
+                    "command": kind.get("code") or "",
+                    "description": f"{kind.get('language') or 'python'} cell",
+                },
+            )
+            current_blocks.append(_make_block("tool_use", tool_call=tc, timestamp=ts))
+            pending_cells[cell_id] = tc
+
+        elif ktype == "cell_exec":
+            cell_id = kind.get("cell_id") or ""
+            tc = pending_cells.pop(cell_id, None)
+            if tc is None:  # exec without a start line: still show the cell
+                _open(ts)
+                tc = _make_tool_call(
+                    cell_id,
+                    "Bash",
+                    {
+                        "command": kind.get("code") or "",
+                        "description": f"{kind.get('language') or 'python'} cell",
+                    },
+                )
+                current_blocks.append(
+                    _make_block("tool_use", tool_call=tc, timestamp=ts)
+                )
+            tc["result"], tc["is_error"] = _skope_cell_result(kind.get("envelope"))
+            tc["result_timestamp"] = ts
+
+    _finalize()
+    if carry_events:  # journal with only system events (e.g. an idle session)
+        turns.append(
+            _make_turn(1, "", [], "", system_events=carry_events)
+        )
+    return turns
+
+
+# ---------------------------------------------------------------------------
 # GitHub Copilot CLI parser
 # ---------------------------------------------------------------------------
 
@@ -1829,7 +2009,7 @@ def parse_session(
     Parse a JSONL transcript file and return a list of turn dicts.
 
     The format (Claude Code, Cursor, Codex, OpenCode, Pi, Copilot CLI, VS Code
-    Copilot Chat, or Replay) is detected automatically.  When *paced_timing* is ``True`` the timestamps are replaced
+    Copilot Chat, Skope, or Replay) is detected automatically.  When *paced_timing* is ``True`` the timestamps are replaced
     with synthetic timing based on content length.
 
     Parameters
@@ -1876,6 +2056,8 @@ def parse_session(
             turns = _parse_codex_format(parsed_lines)
         case "pi":
             turns = _parse_pi_format(parsed_lines)
+        case "skope":
+            turns = _parse_skope_format(parsed_lines)
         case "copilot":
             turns = _parse_copilot_format(parsed_lines)
         case "copilot-chat":

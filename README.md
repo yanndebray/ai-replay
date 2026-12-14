@@ -1,6 +1,6 @@
 # ai-replay 🎬
 
-Convert Claude Code, Cursor, Codex CLI, OpenCode, Pi, and GitHub Copilot (CLI and VS Code Chat) session transcripts to interactive HTML replays.
+Convert Claude Code, Cursor, Codex CLI, OpenCode, Pi, Skope, and GitHub Copilot (CLI and VS Code Chat) session transcripts to interactive HTML replays.
 
 **▶️ [See a live demo](https://yanndebray.github.io/ai-replay/demos/replay_ses_176215e90ffeY55qHgZob6CqQd.html)** — preview what a generated replay looks like before you install anything.
 
@@ -63,6 +63,22 @@ Pi's lowercase built-in tool names (`bash`, `read`, `write`, `edit`, `grep`,
 `find`, `ls`) are mapped to their Claude Code equivalents so they render with
 the same diff views and command previews. `thinking` blocks render as thinking
 blocks.
+
+### Skope
+
+Skope keeps sessions per workspace, in
+`<workspace>/.skope/sessions/<id>/journal.jsonl`. The picker scans the current
+directory (and its parents) plus any workspaces listed in the `SKOPE_WORKSPACES`
+environment variable (`:`-separated), and sessions resolve by directory name:
+
+```bash
+ai-replay snug-valley -o replay.html
+```
+
+`user_intent` starts a turn, `agent_text` is the reply, `file_read` / `glob` render
+as `Read` / `Glob` calls (the journal stores counts, not content), and each Python
+cell (`cell_started` + `cell_exec`) renders as one `Bash`-style call with its
+stdout/stderr as the result. Kernel restarts show as system events.
 
 ### GitHub Copilot CLI
 

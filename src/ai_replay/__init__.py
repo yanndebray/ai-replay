@@ -159,6 +159,7 @@ def _build_replay(
         "Codex" if fmt == "codex"
         else "OpenCode" if fmt == "opencode"
         else "Pi" if fmt == "pi"
+        else "Skope" if fmt == "skope"
         else "Copilot" if fmt in ("copilot", "copilot-chat")
         else "Assistant" if fmt == "cursor"
         else "Claude"

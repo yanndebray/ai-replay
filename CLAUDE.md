@@ -36,6 +36,8 @@ uv build
 
 **Pi** ([pi.dev](https://pi.dev)): stores sessions as on-disk JSONL at `~/.pi/agent/sessions/--<cwd>--/<timestamp>_<uuid>.jsonl` (overridable via `PI_CODING_AGENT_DIR`). Entries are one JSON object per line linked by `id`/`parentId`; the parser walks them in file order. Detected as `"pi"` via the `{"type":"session",...}` header or a `{"type":"message","message":{"role":...}}` entry (Pi nests `role` under `message`, unlike Claude). A `message` with `role:"user"` starts a turn; `assistant` content blocks are `text`/`thinking`/`toolCall`; `toolResult` messages attach output by `toolCallId`. Pi's lowercase built-ins (`bash`, `read`, `write`, `edit`, `grep`, `find`, `ls`) are mapped to Claude-Code-style TitleCase names (`find`/`ls` → `Glob`).
 
+**Skope:** journals live per workspace at `<workspace>/.skope/sessions/<id>/journal.jsonl` (no global store), so `_skope_session_dirs()` scans the cwd and its parents plus `SKOPE_WORKSPACES`. Each line is `{id, ts, kind: {type, ...}}`; detection keys on `kind` being a *dict* (VS Code's `kind` is an int). `user_intent` starts a turn; `cell_started`/`cell_exec` share a `cell_id` and merge into one `Bash` tool call (code as `command`, envelope stdout/stderr as result, non-`ok` status → error); `file_read`/`glob` become `Read`/`Glob` with a count-only result; `agent_turn` metadata is ignored.
+
 **CLI (`__init__.py`)** uses `click-default-group` with `pick` as the default command:
 - `pick` — interactive TUI session selector (via `questionary`)
 - `generate INPUT [...]` — render sessions to HTML

@@ -143,6 +143,25 @@ def resolve_session_id(
                     )
 
     # ------------------------------------------------------------------
+    # Skope: <workspace>/.skope/sessions/<id>/journal.jsonl
+    # Match on the session directory name, e.g. ``snug-valley`` or
+    # ``2026-12-14-073934-snug-valley``.
+    # ------------------------------------------------------------------
+    from .discover import _skope_session_dirs
+
+    for sessions_dir in _skope_session_dirs(home):
+        for session_path in sessions_dir.iterdir():
+            journal = session_path / "journal.jsonl"
+            if journal.is_file() and session_id in session_path.name:
+                matches.append(
+                    SessionMatch(
+                        path=journal,
+                        project=sessions_dir.parent.parent.name,
+                        group="Skope",
+                    )
+                )
+
+    # ------------------------------------------------------------------
     # GitHub Copilot CLI: ~/.copilot/session-state/<uuid>/events.jsonl
     # The transcript filename is always ``events.jsonl``, so match on the
     # session directory's UUID instead.
@@ -230,7 +249,8 @@ def resolve_session_path(session_id: str, home: Path | None = None) -> Path:
             f"No session found matching {session_id!r}. "
             "Searched ~/.claude/projects/, ~/.cursor/projects/, "
             "~/.codex/sessions/, ~/.pi/agent/sessions/, "
-            "~/.copilot/session-state/, and VS Code's chatSessions/"
+            "~/.copilot/session-state/, VS Code's chatSessions/, and "
+            ".skope/sessions/ in the current directory (or $SKOPE_WORKSPACES)"
         )
 
     if len(matches) > 1:

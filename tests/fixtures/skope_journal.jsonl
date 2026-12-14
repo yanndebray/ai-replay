@@ -1,0 +1,12 @@
+{"id": "01A", "ts": "2026-12-14T07:45:30.000Z", "kind": {"type": "kernel_restarted", "reason": "session_resumed", "new_pid": 1234}}
+{"id": "01B", "ts": "2026-12-14T07:45:41.000Z", "kind": {"type": "user_intent", "text": "what do I have in this workspace?"}}
+{"id": "01C", "ts": "2026-12-14T07:45:45.000Z", "kind": {"type": "glob", "pattern": "**/*", "matches": 6}}
+{"id": "01D", "ts": "2026-12-14T07:45:45.100Z", "kind": {"type": "file_read", "path": "pyproject.toml", "total_lines": 7, "returned_lines": 7}}
+{"id": "01E", "ts": "2026-12-14T07:45:50.000Z", "kind": {"type": "agent_text", "text": "A small Python project with a `main.py`."}}
+{"id": "01F", "ts": "2026-12-14T07:45:50.100Z", "kind": {"type": "agent_turn", "model": "some-model", "input_tokens": 100, "output_tokens": 20, "duration_ms": 900, "stop_reason": "completed"}}
+{"id": "01G", "ts": "2026-12-14T07:55:00.000Z", "kind": {"type": "user_intent", "text": "count the lines in main.py"}}
+{"id": "01H", "ts": "2026-12-14T07:55:01.000Z", "kind": {"type": "cell_started", "cell_id": "C1", "language": "python", "code": "print(len(open('main.py').readlines()))"}}
+{"id": "01I", "ts": "2026-12-14T07:55:02.000Z", "kind": {"type": "cell_exec", "cell_id": "C1", "language": "python", "code": "print(len(open('main.py').readlines()))", "envelope": {"status": "ok", "stdout": "6\n", "stderr": "", "duration_ms": 12}}}
+{"id": "01J", "ts": "2026-12-14T07:55:03.000Z", "kind": {"type": "cell_started", "cell_id": "C2", "language": "python", "code": "1/0"}}
+{"id": "01K", "ts": "2026-12-14T07:55:04.000Z", "kind": {"type": "cell_exec", "cell_id": "C2", "language": "python", "code": "1/0", "envelope": {"status": "error", "stdout": "", "stderr": "ZeroDivisionError: division by zero", "duration_ms": 3}}}
+{"id": "01L", "ts": "2026-12-14T07:55:05.000Z", "kind": {"type": "agent_text", "text": "main.py has 6 lines."}}

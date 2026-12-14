@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add Skope session support: `.skope/sessions/<id>/journal.jsonl` is auto-detected as the `skope` format, discovered in the picker (current directory and parents, plus `SKOPE_WORKSPACES`), and resolvable by session directory name. Intents, replies, file reads, globs and Python cells render as turns and tool calls
+
 ## 0.5.1
 
 - Discover VS Code Copilot Chat sessions in the interactive picker, listed as `Copilot Chat`. Previously the format could be parsed but only by passing a file path, so these sessions never appeared in the session history
